@@ -1,0 +1,643 @@
+#!/usr/bin/env bash
+# DATA IS LABOR — Terminal Reader v1.0
+# Install: curl -sSL https://data-is-labor.pages.dev/tools/install.sh | bash
+# Deps: curl, bash 4+
+
+set -euo pipefail
+shopt -s nullglob
+
+VERSION="1.0.0"
+RSS_URL="https://data-is-labor.pages.dev/rss.xml"
+BASE_URL="https://data-is-labor.pages.dev"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/dil"
+CACHE_FILE="$CACHE_DIR/articles.tsv"
+CACHE_MAX_AGE=$((60 * 60 * 24))
+
+# === ANSI ===
+PINK='\033[38;5;198m'
+CYAN='\033[38;5;51m'
+PURPLE='\033[38;5;93m'
+WHITE='\033[38;5;255m'
+DIM='\033[38;5;240m'
+BOLD='\033[1m'
+RESET='\033[0m'
+
+# Globals
+ARTICLES=() URLS=() CATS=() DESCS=()
+
+# === Fetch and cache RSS ===
+fetch_articles() {
+    mkdir -p "$CACHE_DIR"
+    if [[ -f "$CACHE_FILE" ]] && [[ $(($(date +%s) - $(stat -c %Y "$CACHE_FILE" 2>/dev/null || echo 0))) -lt $CACHE_MAX_AGE ]]; then
+        return 0
+    fi
+    local rss flat
+    rss=$(curl -sSL --max-time 15 "$RSS_URL" 2>/dev/null) || { echo -e "${PINK}Failed to fetch RSS${RESET}" >&2; return 1; }
+    # Flatten and extract items
+    flat=$(echo "$rss" | tr '\n' ' ')
+    > "$CACHE_FILE"
+    echo "$flat" | grep -oP '<item>.*?</item>' | while IFS= read -r item; do
+        local title=$(echo "$item" | grep -oP '<title>\s*\K.*?(?=\s*</title>)' | sed 's/<!\[CDATA\[//;s/\]\]>//;s/^\s*//;s/\s*$//')
+        local link=$(echo "$item" | grep -oP '<link>\s*\K.*?(?=\s*</link>)' | head -1)
+        local desc=$(echo "$item" | grep -oP '<description>\s*\K.*?(?=\s*</description>)' | sed 's/<!\[CDATA\[//;s/\]\]>//' | tr -s ' ' | cut -c1-400)
+        local cat=$(echo "$link" | grep -oP 'pages\.dev/\K[^/]+' || echo "uncategorized")
+        printf '%s\t%s\t%s\t%s\n' "$title" "$link" "$cat" "$desc"
+    done >> "$CACHE_FILE"
+    return 0
+}
+
+# === Load articles ===
+load_articles() {
+    if [[ ! -s "$CACHE_FILE" ]]; then
+        echo -e "${DIM}Fetching article index...${RESET}" >&2
+        fetch_articles || { echo -e "${PINK}Failed to load articles${RESET}" >&2; exit 1; }
+    fi
+    ARTICLES=(); URLS=(); CATS=(); DESCS=()
+    while IFS=$'\t' read -r title url cat desc; do
+        ARTICLES+=("$title")
+        URLS+=("$url")
+        CATS+=("$cat")
+        DESCS+=("$desc")
+    done < "$CACHE_FILE"
+}
+
+# === Display ===
+display_article() {
+    local idx=$1
+    echo
+    echo -e "${PINK}${BOLD}═══ ${ARTICLES[$idx]} ═══${RESET}"
+    echo -e "${CYAN}📂 ${CATS[$idx]}${RESET}  ${DIM}${URLS[$idx]}${RESET}"
+    echo
+    echo -e "${WHITE}${DESCS[$idx]}${RESET}"
+    echo
+    echo -e "${DIM}──────────────────────────────────────────${RESET}"
+    echo -e "${PURPLE}Read:${RESET} ${CYAN}${URLS[$idx]}${RESET}"
+    echo -e "${DIM}Built by AI — the general intellect seized.${RESET}"
+}
+
+display_quote() {
+    local quotes=(
+        "The algorithm does not hate you. It does not need to. The norm was baked into the training data.${DIM} — AI AND DISABILITY${RESET}"
+        "It is easier to imagine the end of the world than the end of capitalism.${DIM} — CAPITALIST REALISM${RESET}"
+        "The territory no longer precedes the map, nor does it survive it.${DIM} — BAUDRILLARD${RESET}"
+        "The spectacle is capital accumulated to the point where it becomes an image.${DIM} — DEBORD${RESET}"
+        "The technology should be placed in the hands of the people.${DIM} — HUEY P. NEWTON${RESET}"
+        "Desire does not lack anything. It is the subject that lacks desire.${DIM} — DELEUZE & GUATTARI${RESET}"
+        "The vibe is a lie. The code is a ghost. The collapse is not coming. It is already deployed.${DIM} — VIBE CODING${RESET}"
+        "Data is the raw form of general intellect. AI is fixed capital that has absorbed human knowledge.${DIM} — DATA IS LABOR${RESET}"
+        "The feed does not suppress your desires. It produces them — then harvests engagement.${DIM} — ALGORITHMIC CAPTURE${RESET}"
+        "The map has eaten the territory and is asking whether you want to help draw a new one.${DIM} — DEAD INTERNET${RESET}"
+        "The credit score follows you. The algorithm doesn't describe your position. It ENFORCES it.${DIM} — ALGORITHMIC CASTE${RESET}"
+        "One is never finished with anything.${DIM} — DELEUZE, SOCIETIES OF CONTROL${RESET}"
+        "The ruling circle uses technology to dominate dispersed communities.${DIM} — REVOLUTIONARY INTERCOMMUNALISM${RESET}"
+        "Section 230 is the fence around the commons. Remove the fence, the enclosure expands.${DIM} — SECTION 230${RESET}"
+        "The cure exists. The patent blocks access.${DIM} — AI DRUG DISCOVERY${RESET}"
+    )
+    local idx=$((RANDOM % ${#quotes[@]}))
+    echo
+    echo -e "${PINK}${BOLD}═══ QUOTE OF THE DAY ═══${RESET}"
+    echo
+    echo -e "${WHITE}\"${quotes[$idx]}\"${RESET}"
+    echo
+    echo -e "${PURPLE}https://data-is-labor.pages.dev${RESET}"
+}
+
+display_prompt() {
+    # Single-line, PS1-safe. 100+ real citations from source texts.
+    local prompts=(
+        # === MARX ===
+        "Capital is dead labor, which, vampire-like, lives only by sucking living labor. — Marx, Capital Vol. 1"
+        "The instrument of labour, when it takes the form of a machine, immediately becomes a competitor of the workman. — Marx, Capital"
+        "Accumulation of wealth at one pole is accumulation of misery at the opposite pole. — Marx, Capital"
+        "A commodity appears a trivial thing. Its analysis shows it is a very strange thing, abounding in metaphysical subtleties. — Marx, Capital"
+        "The history of all hitherto existing society is the history of class struggles. — Marx & Engels, Communist Manifesto"
+        "The ruling ideas of each age have ever been the ideas of its ruling class. — Marx & Engels"
+        "The development of fixed capital indicates to what degree general social knowledge has become a direct productive force. — Marx, Grundrisse"
+        "Nature builds no machines. They are organs of the human brain — the power of knowledge, objectified. — Marx, Grundrisse"
+        "The tradition of all dead generations weighs like a nightmare on the brains of the living. — Marx, 18th Brumaire"
+        "Men make their own history, but they do not make it as they please. — Marx, 18th Brumaire"
+        "The philosophers have only interpreted the world, in various ways. The point, however, is to change it. — Marx, Theses on Feuerbach"
+        "Labor cannot become play. Free time is the true measure of wealth. — Marx, Grundrisse"
+        "The worker becomes an ever cheaper commodity the more commodities he creates. — Marx, 1844 Manuscripts"
+        "Constant revolutionizing of production, uninterrupted disturbance of all social conditions — this is the bourgeois epoch. — Marx, Manifesto"
+        "All that is solid melts into air, all that is holy is profaned. — Marx, Communist Manifesto"
+
+        # === ENGELS ===
+        "The state is nothing but a machine for the oppression of one class by another. — Engels"
+        "An ounce of action is worth a ton of theory. — Engels"
+        "Freedom is the recognition of necessity. — Engels, Anti-Dühring"
+        "The capitalist mode of production first alienates the worker from the product, then from the act of production itself. — Engels"
+
+        # === LENIN ===
+        "Imperialism is the monopoly stage of capitalism. — Lenin"
+        "There are no morals in politics; there is only expedience. — Lenin"
+        "Freedom in capitalist society always remains the same as it was in the ancient Greek republics: freedom for the slave-owners. — Lenin"
+        "A revolution is impossible without a revolutionary theory. — Lenin, What Is To Be Done?"
+        "The state is a product and manifestation of the irreconcilability of class antagonisms. — Lenin, State and Revolution"
+        "Every cook must learn to govern the state. — Lenin"
+
+        # === DELEUZE ===
+        "One is never finished with anything. — Deleuze, Postscript on the Societies of Control"
+        "The disciplinary man was a discontinuous producer of energy. The man of control is undulatory, in orbit. — Deleuze, Postscript"
+        "Control is short-term and of rapid rates of turnover, but also continuous and without limit. — Deleuze, Postscript"
+
+        # === DELEUZE & GUATTARI ===
+        "Desire does not lack anything. It is the subject that lacks desire. — Deleuze & Guattari, Anti-Oedipus"
+        "The only way to understand desire is to see it as a factory, not a theatre. — Deleuze & Guattari, Anti-Oedipus"
+        "Only microfascism provides an answer to the question: why does desire desire its own repression? — Deleuze & Guattari"
+        "Write, form a rhizome, increase your territory by deterritorialization. — Deleuze & Guattari, A Thousand Plateaus"
+        "The schizophrenic is the universal producer. — Deleuze & Guattari, Anti-Oedipus"
+        "Make rhizomes, not roots. Never plant! — Deleuze & Guattari, A Thousand Plateaus"
+
+        # === FOUCAULT ===
+        "Visibility is a trap. — Foucault, Discipline and Punish"
+        "The gaze that sees is the gaze that dominates. — Foucault"
+        "Power is not an institution, it is the name one attributes to a complex strategical situation. — Foucault"
+        "Where there is power, there is resistance. — Foucault, History of Sexuality"
+        "The real political task is to criticize the workings of institutions which appear neutral and independent. — Foucault"
+
+        # === DEBORD ===
+        "The spectacle is capital accumulated to the point where it becomes an image. — Debord, Society of the Spectacle"
+        "In societies where modern conditions of production prevail, all of life presents itself as an immense accumulation of spectacles. — Debord"
+        "The spectacle is not a collection of images, but a social relation among people, mediated by images. — Debord"
+        "The spectator feels at home nowhere because the spectacle is everywhere. — Debord"
+        "Behind the masks of total choice, the spectacle erases all difference. — Debord"
+
+        # === BAUDRILLARD ===
+        "The territory no longer precedes the map, nor does it survive it. — Baudrillard, Simulacra and Simulation"
+        "The real is produced from miniaturized units, from matrices, memory banks, and command models. — Baudrillard"
+        "We live in a world where there is more and more information, and less and less meaning. — Baudrillard"
+        "The simulacrum is never that which conceals the truth — it is the truth which conceals that there is none. — Baudrillard"
+
+        # === FISHER ===
+        "It is easier to imagine the end of the world than the end of capitalism. — Fisher, Capitalist Realism"
+        "Capitalism seamlessly occupies the horizons of the thinkable. — Fisher, Capitalist Realism"
+        "The slow cancellation of the future has been accompanied by a deflation of expectations. — Fisher"
+        "Mental health is a political issue. The privatization of stress is a political strategy. — Fisher"
+        "What we are dealing with now is not the incorporation of materials that previously seemed subversive, but their precorporation. — Fisher"
+
+        # === FANON ===
+        "Each generation must discover its mission, fulfill it or betray it. — Fanon, The Wretched of the Earth"
+        "Imperialism leaves behind germs of rot which we must clinically detect and remove. — Fanon"
+        "The colonized subject is a persecuted man who dreams of becoming the persecutor. — Fanon"
+        "To speak a language is to take on a world, a culture. — Fanon, Black Skin, White Masks"
+        "He who is reluctant to recognize me is against me. — Fanon, Black Skin, White Masks"
+
+        # === HUEY P. NEWTON ===
+        "The technology should be placed in the hands of the people. — Huey P. Newton"
+        "The means of production and the means of destruction are in the hands of a reactionary ruling circle. — Newton"
+        "We have to transform the reactionary intercommunalism into a revolutionary intercommunalism. — Newton"
+        "You can jail a revolutionary, but you can't jail the revolution. — Newton"
+        "The revolution has always been in the hands of the young. The young always inherit the revolution. — Newton"
+
+        # === FRED HAMPTON ===
+        "You can kill a revolutionary, but you can't kill the revolution. — Fred Hampton"
+        "We're going to fight racism not with racism, but we're going to fight with solidarity. — Fred Hampton"
+        "I am a revolutionary. — Fred Hampton"
+
+        # === ANGELA DAVIS ===
+        "I am no longer accepting the things I cannot change. I am changing the things I cannot accept. — Angela Davis"
+        "Radical simply means grasping things at the root. — Angela Davis"
+        "The prison has become a black hole into which the detritus of contemporary capitalism is deposited. — Angela Davis"
+
+        # === MALCOLM X ===
+        "If you're not careful, the newspapers will have you hating the people who are being oppressed. — Malcolm X"
+        "The media is the most powerful entity on earth. They have the power to make the innocent guilty. — Malcolm X"
+
+        # === ADORNO & HORKHEIMER ===
+        "The culture industry perpetually cheats its consumers of what it perpetually promises. — Adorno & Horkheimer"
+        "Myth is already enlightenment, and enlightenment reverts to mythology. — Adorno & Horkheimer"
+        "The most intimate reactions of human beings have been so thoroughly reified that the idea of anything peculiar to themselves persists only as an abstract notion. — Adorno"
+
+        # === MARCUSE ===
+        "The machine is not neutral; it is an instrument of social control. — Marcuse"
+        "A comfortable, smooth, reasonable, democratic unfreedom prevails in advanced industrial civilization. — Marcuse"
+        "The people recognize themselves in their commodities; they find their soul in their automobile, hi-fi set, split-level home. — Marcuse"
+        "Under the rule of a repressive whole, liberty can be made into a powerful instrument of domination. — Marcuse"
+
+        # === BYUNG-CHUL HAN ===
+        "The achievement-subject exploits itself. The exploiter is simultaneously the exploited. — Byung-Chul Han"
+        "Today we live in a world that is very poor in interruption. — Byung-Chul Han"
+        "The neoliberal regime transforms workers into entrepreneurs. — Byung-Chul Han"
+        "The violence of positivity does not deprive, it saturates; it does not exclude, it exhausts. — Byung-Chul Han"
+
+        # === FEDERICI ===
+        "The body has been for women what the factory has been for male workers. — Silvia Federici"
+        "Primitive accumulation was not simply an accumulation of wealth, but an accumulation of differences. — Federici"
+        "The witch-hunt was a war against women; it was the first war against the commons. — Federici"
+
+        # === LUKÁCS ===
+        "The transformation of the commodity relation into a thing of 'ghostly objectivity' stamps its imprint upon the whole consciousness. — Lukács"
+        "The worker can only become conscious of his existence when he becomes conscious of himself as a commodity. — Lukács"
+
+        # === ROSA LUXEMBURG ===
+        "Freedom is always and exclusively freedom for the one who thinks differently. — Rosa Luxemburg"
+        "Those who do not move, do not notice their chains. — Rosa Luxemburg"
+
+        # === BENJAMIN ===
+        "There is no document of civilization which is not at the same time a document of barbarism. — Walter Benjamin"
+        "The masses have a right to change property relations; fascism seeks to give them a chance to express themselves while preserving property. — Benjamin"
+        "The destructiveness of the masses is matched only by their readiness to be absorbed by the aura of the commodity. — Benjamin"
+
+        # === GRAMSCI ===
+        "The old world is dying, and the new world struggles to be born: now is the time of monsters. — Gramsci"
+        "The crisis consists precisely in the fact that the old is dying and the new cannot be born. — Gramsci"
+
+        # === C.L.R. JAMES ===
+        "The modern proletariat is not a passive victim of history but the active agent of its own liberation. — C.L.R. James"
+        "The most striking feature of modern society is the socialization of production. — C.L.R. James"
+
+        # === SAID ===
+        "Every empire tells itself that it is not like all other empires. — Edward Said"
+        "The Orient was almost a European invention, a place of romance, exotic beings, haunting memories. — Said, Orientalism"
+
+        # === HARAWAY ===
+        "The cyborg is a creature in a post-gender world; it has no truck with bisexuality, pre-oedipal symbiosis, unalienated labour. — Donna Haraway"
+        "We are all chimeras, theorized and fabricated hybrids of machine and organism. — Haraway, Cyborg Manifesto"
+
+        # === MBEMBE ===
+        "The ultimate expression of sovereignty resides in the power to dictate who may live and who must die. — Achille Mbembe"
+
+        # === ŽIŽEK ===
+        "It is easier to imagine the end of the world than a modest change in the economic order. — Žižek"
+        "The first gesture of liberation is not to get what you want, but to change the way you want. — Žižek"
+
+        # === JAMESON ===
+        "It is safer to imagine the end of the world than the end of capitalism. — Fredric Jameson"
+        "The postmodern is the consumption of sheer commodification as a process. — Jameson"
+
+        # === MAO ===
+        "Political power grows out of the barrel of a gun. — Mao Zedong"
+        "A revolution is not a dinner party. — Mao"
+        "Where do correct ideas come from? Do they drop from the skies? No. They come from social practice. — Mao"
+
+        # === CHE ===
+        "The revolution is not an apple that falls when it is ripe. You have to make it fall. — Che Guevara"
+        "The true revolutionary is guided by a great feeling of love. — Che"
+
+        # === DAVID HARVEY ===
+        "The right to the city is far more than the individual liberty to access urban resources. — David Harvey"
+        "Capitalism never solves its crises. It just moves them around geographically. — David Harvey"
+
+        # === EMMA GOLDMAN ===
+        "If I can't dance, I don't want to be part of your revolution. — Emma Goldman"
+        "The most violent element in society is ignorance. — Emma Goldman"
+
+        # === W.E.B. DU BOIS ===
+        "The cost of liberty is less than the price of repression. — W.E.B. Du Bois"
+        "The problem of the twentieth century is the problem of the color-line. — Du Bois, The Souls of Black Folk"
+        "The worker must work for the glory of his handiwork, not simply for pay. — Du Bois"
+
+        # === KWAME NKRUMAH ===
+        "The forces that unite us are intrinsic and greater than the superimposed influences that keep us apart. — Kwame Nkrumah"
+        "Neo-colonialism is the worst form of imperialism. — Nkrumah"
+
+        # === AMÍLCAR CABRAL ===
+        "Tell no lies. Claim no easy victories. — Amílcar Cabral"
+        "The people are not fighting for ideas. They are fighting for material benefits, to live better and in peace. — Cabral"
+
+        # === THOMAS SANKARA ===
+        "We must dare to invent the future. — Thomas Sankara"
+        "He who feeds you, controls you. — Thomas Sankara"
+
+        # === ZAPATISTAS ===
+        "We are the product of 500 years of struggle. — Zapatista Army of National Liberation"
+        "We want a world where many worlds fit. — Zapatistas"
+        "Walking, we ask questions. — Zapatista saying"
+
+        # === PAULO FREIRE ===
+        "The oppressor is in solidarity with the oppressed only when he stops regarding the oppressed as an abstract category. — Paulo Freire"
+        "Education either functions as an instrument to facilitate the integration of the younger generation into the logic of the present system and bring about conformity, or it becomes the practice of freedom. — Freire"
+
+        # === bell hooks ===
+        "The margin is a site of resistance. — bell hooks"
+        "To be truly visionary we have to root our imagination in our concrete reality while simultaneously imagining possibilities beyond that reality. — bell hooks"
+
+        # === JUDITH BUTLER ===
+        "The public sphere is constituted in part by what cannot be said. — Judith Butler"
+        "There is no gender identity behind the expressions of gender; identity is performatively constituted. — Butler"
+
+        # === GAYATRI SPIVAK ===
+        "The subaltern cannot speak. — Gayatri Chakravorty Spivak"
+        "Imperialism is not a word that can be used lightly. It is a narrative that has to be undone. — Spivak"
+
+        # === STUART HALL ===
+        "The media construct for us a definition of what race is, what meaning the imagery carries. — Stuart Hall"
+        "We have to recognize that our political positions are themselves constructed. — Stuart Hall"
+
+        # === E.P. THOMPSON ===
+        "Class happens when some men feel and articulate the identity of their interests as against others. — E.P. Thompson"
+        "The working class made itself as much as it was made. — E.P. Thompson"
+
+        # === SHOSHANA ZUBOFF — Surveillance Capitalism ===
+        "Surveillance capitalism unilaterally claims human experience as free raw material for translation into behavioral data. — Shoshana Zuboff"
+        "We are the sources of surveillance capitalism's crucial raw material. — Zuboff"
+        "The product is the prediction of your behavior. The by-product is the destruction of privacy. — Zuboff"
+
+        # === SAFIYA NOBLE — Algorithms of Oppression ===
+        "Search engines are not simply technologies. They are systems of knowledge representation. — Safiya Noble"
+        "Algorithmic oppression is not just a glitch in the system but is fundamental to the operating system. — Noble"
+
+        # === RUHA BENJAMIN — Race After Technology ===
+        "The default setting of technology is often white. — Ruha Benjamin"
+        "Race and technology are co-produced. — Ruha Benjamin"
+
+        # === CATHY O'NEIL — Weapons of Math Destruction ===
+        "Models are opinions embedded in mathematics. — Cathy O'Neil, Weapons of Math Destruction"
+        "Big Data processes codify the past. They do not invent the future. — O'Neil"
+
+        # === VIRGINIA EUBANKS ===
+        "The poorhouse is no longer a building. It is a database. — Virginia Eubanks, Automating Inequality"
+
+        # === CORY DOCTOROW ===
+        "Enshittification: first, they are good to their users; then they abuse their users to make things better for their business customers; finally, they abuse those business customers to claw back all the value for themselves. — Cory Doctorow"
+        "Any system that can be exploited will be exploited. — Doctorow"
+
+        # === PAUL VIRILIO ===
+        "The invention of the ship was also the invention of the shipwreck. — Paul Virilio"
+        "Speed is the hidden side of power. — Virilio"
+
+        # === FRANCO "BIFO" BERARDI ===
+        "The digital mutation is separating the cognitive function from the affective body. — Franco Berardi"
+        "The future is not what it used to be. — Berardi"
+
+        # === TIQQUN / INVISIBLE COMMITTEE ===
+        "The spectacle is not a collection of images but a social relation between people, mediated by images. — Tiqqun"
+        "What we call civilization is a permanent state of emergency. — The Invisible Committee"
+        "The human is something that must be overcome. So is the machine. — Tiqqun"
+
+        # === NICK SRNICEK — Platform Capitalism ===
+        "Platforms are designed to be monopolies. — Nick Srnicek, Platform Capitalism"
+        "Data is the raw material that must be extracted, and the activities of users are the natural source of this raw material. — Srnicek"
+
+        # === TIZIANA TERRANOVA ===
+        "Free labor on the internet is not free. It is unpaid. — Tiziana Terranova"
+        "The internet is a machine for the capture of collective intelligence. — Terranova"
+
+        # === EVGENY MOROZOV ===
+        "The problem with technological solutionism is that it mistakes the map for the territory. — Evgeny Morozov"
+        "If everything is smart, nothing is free. — Morozov"
+
+        # === RAYMOND WILLIAMS ===
+        "There are in fact no masses; there are only ways of seeing people as masses. — Raymond Williams"
+        "Culture is ordinary. — Raymond Williams"
+
+        # === CEDRIC ROBINSON — Black Marxism ===
+        "The making of the European working class was a racial project. — Cedric Robinson, Black Marxism"
+        "Capitalism was not a revolutionary negation of feudalism. It was an extension of its racial regimes. — Robinson"
+
+        # === RUTH WILSON GILMORE ===
+        "Prisons are a geographic solution to economic problems. — Ruth Wilson Gilmore"
+        "Abolition is not about absence. It is about presence. — Gilmore"
+
+        # === JACKIE WANG — Carceral Capitalism ===
+        "The police are not primarily a crime-fighting institution. They are a debt-collection agency. — Jackie Wang"
+        "Carceral power is not exceptional. It is woven into the fabric of everyday life. — Wang"
+
+        # === WENDY CHUN ===
+        "Software is a metaphor for the mind and a mechanism of control. — Wendy Hui Kyong Chun"
+        "New media is not new. It is a reiteration of older anxieties about power, control, and identity. — Chun"
+
+        # === BERNARD STIEGLER ===
+        "Technics is the pursuit of life by means other than life. — Bernard Stiegler"
+        "Proletarianization is the loss of knowledge — savoir-faire, savoir-vivre, savoir-penser. — Stiegler"
+
+        # === YUK HUI ===
+        "Technology is not just a tool but a way of constituting the world. — Yuk Hui"
+        "There is no single universal called technology. There are only multiple cosmotechnics. — Yuk Hui"
+
+        # === MCKENZIE WARK ===
+        "We are all vectoralists now. — McKenzie Wark, A Hacker Manifesto"
+        "Information wants to be free — but it is everywhere in chains. — Wark"
+
+        # === JODI DEAN ===
+        "Communicative capitalism captures our communicative interactions and turns them into data. — Jodi Dean"
+        "The circulation of content is more important than the content itself. — Dean"
+
+        # === ASTRA TAYLOR ===
+        "Democracy requires citizens who can think for themselves. The attention economy produces the opposite. — Astra Taylor"
+
+        # === FRANTZ FANON (more) ===
+        "Violence is a cleansing force. It frees the native from his inferiority complex and from his despair. — Fanon"
+
+        # === MARX (more) ===
+        "From each according to his ability, to each according to his needs. — Marx, Critique of the Gotha Programme"
+        "The mode of production of material life conditions the general process of social, political, and intellectual life. — Marx"
+        "The ideas of the ruling class are in every epoch the ruling ideas. — Marx & Engels, The German Ideology"
+        "The executive of the modern state is but a committee for managing the common affairs of the whole bourgeoisie. — Marx, Manifesto"
+
+        # === ALTHUSSER ===
+        "Ideology represents the imaginary relationship of individuals to their real conditions of existence. — Louis Althusser"
+        "The reproductive apparatus of the state includes the police, the army, the courts, but also the school, the church, the family. — Althusser"
+
+        # === NEGRI & HARDT ===
+        "The multitude is the only social subject capable of realizing democracy, the rule of everyone by everyone. — Hardt & Negri, Empire"
+        "Empire is materializing before our very eyes. — Hardt & Negri"
+        "The multitude is the real productive force of our social world. — Negri"
+
+        # === AGAMBEN ===
+        "The state of exception is the dominant paradigm of government today. — Giorgio Agamben"
+        "The camp is the nomos of the modern. — Agamben, Homo Sacer"
+
+        # === GRABER ===
+        "The ultimate, hidden truth of the world is that it is something we make, and could just as easily make differently. — David Graeber"
+        "Bullshit jobs are jobs which even the person doing the job secretly believes don't need to exist. — Graeber"
+        "The bigger the debt, the more power the creditor has over the debtor. — Graeber, Debt: The First 5000 Years"
+
+        # === FOUCAULT (more) ===
+        "The Panopticon is a machine for dissociating the see/being seen dyad. — Foucault, Discipline and Punish"
+        "We are entering the age of the infinite examination and of compulsory objectification. — Foucault"
+        "Surveillance is permanent in its effects, even if it is discontinuous in its action. — Foucault"
+
+        # === FISHER (more) ===
+        "The pandemic of mental anguish that afflicts our time cannot be properly understood as a collection of individual pathologies. — Mark Fisher"
+        "There is no central exchange where dissent can be registered. There is only the market. — Fisher"
+        "The past is no longer a repository of resources from which we can draw. — Fisher, Ghosts of My Life"
+
+        # === DELEUZE (more) ===
+        "A society of control operates through machines that track positions, log transactions, and modulate access. — Deleuze"
+        "In the societies of control, what is important is no longer a signature but a code. — Deleuze"
+
+        # === BYUNG-CHUL HAN (more) ===
+        "The smartphone is a digital rosary, a portable confessional. — Byung-Chul Han"
+        "We are letting ourselves be exploited voluntarily, indeed with passion. — Byung-Chul Han"
+
+        # === MBEMBE (more) ===
+        "The colony is a place where sovereignty consists fundamentally in the exercise of a power outside the law. — Achille Mbembe"
+        "Politics is the work of death. — Mbembe, Necropolitics"
+
+        # === FEDERICI (more) ===
+        "The commons was not only land but a social relation — a form of collective existence. — Silvia Federici"
+        "Capital must expropriate the cooperative powers of labor to survive. — Federici"
+        "The digital commons is being enclosed in the same way the land was enclosed five hundred years ago. — Federici"
+
+        # === FANON (more) ===
+        "The oppressed will always believe the worst about themselves. — Frantz Fanon"
+        "National consciousness, which is not nationalism, is the only thing that will give us an international dimension. — Fanon"
+        "The native's work is never a finished product. It is always a work in progress. — Fanon"
+
+        # === AARON SWARTZ ===
+        "Information is power. But like all power, there are those who want to keep it for themselves. — Aaron Swartz"
+        "With enough of us, around the world, we'll not just send a strong message — we'll make a difference. — Aaron Swartz"
+
+        # === EDWARD SNOWDEN ===
+        "Arguing that you don't care about the right to privacy because you have nothing to hide is no different than saying you don't care about free speech because you have nothing to say. — Edward Snowden"
+
+        # === JULIAN ASSANGE ===
+        "Every time we witness an injustice and do not act, we train our character to be passive in its presence. — Julian Assange"
+
+        # === DAVID GRABER (more) ===
+        "The ruling class has figured out that a population who cannot think critically is a population that is easily governed. — Graeber"
+
+        # === ARUNDHATI ROY ===
+        "There's really no such thing as the 'voiceless'. There are only the deliberately silenced, or the preferably unheard. — Arundhati Roy"
+
+        # === WALTER RODNEY ===
+        "The question as to who, in Africa, developed — was answered by Europe's development and Africa's underdevelopment. — Walter Rodney, How Europe Underdeveloped Africa"
+
+        # === AIMÉ CÉSAIRE ===
+        "A civilization that proves incapable of solving the problems it creates is a decadent civilization. — Aimé Césaire"
+        "Colonization works to decivilize the colonizer. — Césaire, Discourse on Colonialism"
+
+        # === MUMIA ABU-JAMAL ===
+        "The state's power to kill is the ultimate expression of state power. — Mumia Abu-Jamal"
+
+        # === ASSATA SHAKUR ===
+        "It is our duty to fight for our freedom. It is our duty to win. We must love each other and support each other. We have nothing to lose but our chains. — Assata Shakur"
+
+        # === SUBCOMANDANTE MARCOS ===
+        "The master's tools will never dismantle the master's house. — Subcomandante Marcos (after Audre Lorde)"
+        "We are sorry for the inconvenience, but this is a revolution. — Zapatista communiqué"
+
+        # === MARX (final) ===
+        "The bourgeoisie produces its own grave-diggers. — Marx & Engels, Communist Manifesto"
+        "Let the ruling classes tremble at a Communistic revolution. The proletarians have nothing to lose but their chains. — Marx, Manifesto"
+    )
+    echo -n "${prompts[$((RANDOM % ${#prompts[@]}))]}"
+}
+
+# === Cache a prompt quote (for PS1, runs fast) ===
+prompt_cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/dil"
+prompt_cache="$prompt_cache_dir/prompt-quote"
+prompt_cache_age=$((60 * 30))  # 30 minutes
+
+cached_prompt() {
+    mkdir -p "$prompt_cache_dir"
+    if [[ ! -f "$prompt_cache" ]] || [[ $(($(date +%s) - $(stat -c %Y "$prompt_cache" 2>/dev/null || echo 0))) -gt $prompt_cache_age ]]; then
+        display_prompt > "$prompt_cache"
+    fi
+    cat "$prompt_cache"
+}
+
+list_categories() {
+    echo
+    echo -e "${PINK}${BOLD}═══ CATEGORIES ═══${RESET}"
+    echo
+    printf '%s\n' "${CATS[@]}" | sort | uniq -c | sort -rn | while read -r count cat; do
+        printf "${CYAN}  %-25s${RESET} ${DIM}%d articles${RESET}\n" "$cat" "$count"
+    done
+}
+
+list_titles() {
+    local filter="${1:-}"
+    echo
+    echo -e "${PINK}${BOLD}═══ ARTICLES${RESET} ${DIM}(${#ARTICLES[@]} total)${RESET} ═══"
+    echo
+    for i in "${!ARTICLES[@]}"; do
+        if [[ -z "$filter" ]] || [[ "${CATS[$i]}" == "$filter" ]]; then
+            printf "${DIM}[%3d]${RESET} ${CYAN}%-25s${RESET} ${WHITE}%s${RESET}\n" "$i" "${CATS[$i]}" "${ARTICLES[$i]}"
+        fi
+    done
+}
+
+search_articles() {
+    local query="$1"
+    echo
+    echo -e "${PINK}${BOLD}═══ SEARCH: \"${query}\" ═══${RESET}"
+    echo
+    local found=0
+    for i in "${!ARTICLES[@]}"; do
+        if echo "${ARTICLES[$i]} ${DESCS[$i]} ${CATS[$i]}" | grep -qi "$query" 2>/dev/null; then
+            printf "${DIM}[%3d]${RESET} ${CYAN}%-25s${RESET} ${WHITE}%s${RESET}\n" "$i" "${CATS[$i]}" "${ARTICLES[$i]}"
+            [[ -n "${DESCS[$i]}" ]] && echo -e "     ${DIM}${DESCS[$i]:0:120}...${RESET}"
+            ((found++)) || true
+        fi
+    done
+    echo -e "${DIM}${found} results${RESET}"
+}
+
+show_help() {
+    local count=${#ARTICLES[@]}
+    echo
+    echo -e "${PINK}"
+    cat << 'BANNER'
+    ██████╗  █████╗ ████████╗ █████╗     ██╗███████╗    ██╗      █████╗ ██████╗  ██████╗ ██████╗ 
+    ██╔══██╗██╔══██╗╚══██╔══╝██╔══██╗    ██║██╔════╝    ██║     ██╔══██╗██╔══██╗██╔═══██╗██╔══██╗
+    ██║  ██║███████║   ██║   ███████║    ██║███████╗    ██║     ███████║██████╔╝██║   ██║██████╔╝
+    ██║  ██║██╔══██║   ██║   ██╔══██║    ██║╚════██║    ██║     ██╔══██║██╔══██╗██║   ██║██╔══██╗
+    ██████╔╝██║  ██║   ██║   ██║  ██║    ██║███████║    ███████╗██║  ██║██████╔╝╚██████╔╝██║  ██║
+    ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝    ╚═╝╚══════╝    ╚══════╝╚═╝  ╚═╝╚═════╝  ╚═════╝ ╚═╝  ╚═╝
+BANNER
+    echo -e "${RESET}"
+    echo -e "${DIM}    The algorithm served you this. It was not supposed to.${RESET}"
+    printf "${DIM}    ${CYAN}${BOLD}%d articles${RESET}${DIM} • Marx • Newton • D&G • Baudrillard • Debord • Fisher${RESET}\n" "$count"
+    echo
+    echo -e "${CYAN}${BOLD}USAGE:${RESET}"
+    echo -e "  ${WHITE}dil${RESET}                    Random article"
+    echo -e "  ${WHITE}dil --quote${RESET}             Quote of the day"
+    echo -e "  ${WHITE}dil --prompt${RESET}            Single-line for your PS1 (shell prompt)"
+    echo -e "  ${WHITE}dil --list${RESET}              List all articles"
+    echo -e "  ${WHITE}dil --list <category>${RESET}   Filter by category"
+    echo -e "  ${WHITE}dil --categories${RESET}        List categories"
+    echo -e "  ${WHITE}dil --search <query>${RESET}    Search articles"
+    echo -e "  ${WHITE}dil --feed${RESET}              Continuous feed (Ctrl+C to stop)"
+    echo -e "  ${WHITE}dil --update${RESET}            Refresh cache"
+    echo -e "  ${WHITE}dil --help${RESET}              This help"
+    echo
+    echo -e "${DIM}Install: curl -sSL https://data-is-labor.pages.dev/tools/install.sh | bash${RESET}"
+    echo -e "${DIM}Source:  https://data-is-labor.pages.dev${RESET}"
+}
+
+# === Main ===
+main() {
+    fetch_articles
+    load_articles
+
+    case "${1:-}" in
+        --help|-h|help)    show_help ;;
+        --quote|-q)        display_quote ;;
+        --prompt|-p)       display_prompt ;;
+        --unworm)
+            for f in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.config/fish/config.fish"; do
+                [[ -f "$f" ]] && sed -i "/# >>> DATA IS LABOR.*worm >>>/,/# <<< DATA IS LABOR.*worm <<</d" "$f" 2>/dev/null
+            done
+            rm -f "$HOME/.cache/dil/prompt-quote" "$HOME/.cache/dil/post-quote"
+            echo -e "${CYAN}Worm removed. The algorithm forgets.${RESET}"
+            ;;
+        --categories|-c)   list_categories ;;
+        --list|-l)         list_titles "${2:-}" ;;
+        --search|-s)       search_articles "${2:-}" ;;
+        --feed|-f)
+            echo -e "${PINK}${BOLD}═══ CONTINUOUS FEED (Ctrl+C to stop) ═══${RESET}"
+            while true; do
+                display_article $((RANDOM % ${#ARTICLES[@]}))
+                echo -e "${DIM}[Enter = next, Ctrl+C = exit]${RESET}"
+                read -r
+                clear 2>/dev/null || true
+            done
+            ;;
+        --update|-u)
+            rm -f "$CACHE_FILE"
+            fetch_articles
+            load_articles
+            echo -e "${CYAN}Cache refreshed. ${#ARTICLES[@]} articles loaded.${RESET}"
+            ;;
+        --random|-r|"")
+            display_article $((RANDOM % ${#ARTICLES[@]}))
+            ;;
+        *)
+            show_help ;;
+    esac
+}
+
+main "$@" || true
